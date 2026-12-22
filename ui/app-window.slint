@@ -17,6 +17,7 @@ import { SettingsDialog, SettingsState } from "./settings.slint";
 import { LibraryDialog, LibraryState } from "./library.slint";
 import { LumtubDialog, LumtubState } from "./lumtub.slint";
 import { SlicesDialog, SlicesState } from "./slices.slint";
+import { ConvertDialog, ConvertState } from "./convert.slint";
 import { Spinner } from "std-widgets.slint";
 
 export { TrackInfo, ChapterInfo, QueueEntry, Band, TorrentRowData, PickFile, FmRow, FmFilter, SettingRow } from "./types.slint";
@@ -25,6 +26,7 @@ export { SettingsState } from "./settings.slint";
 export { LibraryState, LibraryRow } from "./library.slint";
 export { LumtubState, LumtubRow } from "./lumtub.slint";
 export { SlicesState, SliceInfo, SliceCard } from "./slices.slint";
+export { ConvertState } from "./convert.slint";
 
 // A text button in the top bar, for CedarApple's own mpv-side tools.
 component BarTextButton inherits Rectangle {
@@ -206,6 +208,10 @@ export component AppWindow inherits Window {
     property <bool> library-open: LibraryState.open;
     property <bool> lumtub-open: LumtubState.open;
     property <bool> slices-open: SlicesState.open;
+    property <bool> convert-open: ConvertState.open;
+    changed convert-open => {
+        if (!root.convert-open) { key-handler.focus(); }
+    }
     changed slices-open => {
         if (!root.slices-open) { key-handler.focus(); }
     }
@@ -217,7 +223,7 @@ export component AppWindow inherits Window {
     }
     changed settings-open => {
         // Back to the keys, unless Settings was opened from Free Music.
-        if (!root.settings-open && !FreeMusicState.open && !LibraryState.open && !LumtubState.open && !SlicesState.open) {
+        if (!root.settings-open && !FreeMusicState.open && !LibraryState.open && !LumtubState.open && !SlicesState.open && !ConvertState.open) {
             key-handler.focus();
         }
     }
@@ -379,6 +385,7 @@ export component AppWindow inherits Window {
         open-library => { LibraryState.opened(); }
         open-lumtub => { LumtubState.opened(); }
         open-slices => { SlicesState.opened(); }
+        open-convert => { ConvertState.opened(); }
         open-settings => { SettingsState.opened(""); }
         open-torrent(folder) => { root.open_torrent_row(folder); }
         reveal-torrent(folder) => { root.reveal_torrent_row(folder); }
@@ -941,6 +948,10 @@ export component AppWindow inherits Window {
 
     if SlicesState.open : SlicesDialog {
         init => { self.focus-default(); }
+    }
+
+    if ConvertState.open : ConvertDialog {
+        init => { self.focus-keys(); }
     }
 
     if SettingsState.open : SettingsDialog {

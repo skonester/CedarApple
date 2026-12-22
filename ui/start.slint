@@ -135,6 +135,8 @@ export component StartScreen inherits Rectangle {
     callback open-library();
     callback open-lumtub();
     callback open-slices();
+    // The GPU converter (ui/convert.slint).
+    callback open-convert();
     // The Settings dialog (ui/settings.slint).
     callback open-settings();
     callback open-torrent(string);
@@ -252,6 +254,11 @@ export component StartScreen inherits Rectangle {
                 text: "Slices";
                 icon: Ic.tune;
                 clicked => { root.open-slices(); }
+            }
+            OutlineButton {
+                text: "Convert";
+                icon: Ic.convert;
+                clicked => { root.open-convert(); }
             }
         }
 

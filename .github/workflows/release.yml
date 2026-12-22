@@ -4,7 +4,11 @@
 #   CedarApple-<tag>-x86_64.AppImage       Linux, any distro, libmpv bundled
 #   cedarapple-<tag>-x86_64.flatpak        Linux Flatpak bundle
 #   cedarapple-<tag>-windows-x86_64.zip    Windows, portable: the exe, the bundled
-#                                          libmpv-2.dll from mpv-dev/, mpv/, licences
+#                                          libmpv-2.dll from mpv-dev/, mpv/, ffmpeg/ (the GPU
+#                                          converter's, packaging/windows/fetch-ffmpeg.ps1), licences
+#   cedarapple-<tag>-windows-x86_64-setup.exe
+#                                          Windows installer (Inno Setup, packaging/windows/
+#                                          installer.iss): the zip's files, Start menu, file types
 #
 # Push a tag like `v0.3.0` to build and release it. "Run workflow" on the Actions
 # tab builds the current branch; give it a tag there to release that build as
@@ -156,7 +160,10 @@ jobs:
         env:
           CEDARAPPLE_JAMENDO_CLIENT_ID: ${{ vars.CEDARAPPLE_JAMENDO_CLIENT_ID }}
       - name: Zip
+        id: package
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           $name = "cedarapple-$env:VER-windows-x86_64"
           New-Item -ItemType Directory -Force $name, dist | Out-Null
@@ -164,15 +171,38 @@ jobs:
           Copy-Item -Recurse target/release/mpv "$name/mpv"
           Copy-Item -Recurse licenses "$name/licenses"
           Copy-Item vendor/README-librqbit.md "$name/licenses/"
-          foreach ($f in "cedarapple.exe", "libmpv-2.dll", "mpv/scripts/spincard/main.lua") {
+          # FFmpeg for the GPU converter, in ffmpeg/bin/ (SHA-256 checked).
+          ./packaging/windows/fetch-ffmpeg.ps1 -Stage $name
+          foreach ($f in "cedarapple.exe", "libmpv-2.dll", "mpv/scripts/spincard/main.lua", "ffmpeg/bin/ffmpeg.exe", "licenses/FFmpeg-README.txt") {
             if (-not (Test-Path "$name/$f")) { throw "missing from the package: $f" }
           }
+          # The packaged exe must find the bundled FFmpeg (the runner has no GPU, so no encoders).
+          $check = Start-Process "$name/cedarapple.exe" -ArgumentList "--convert-check" -Wait -PassThru -NoNewWindow -RedirectStandardOutput convert-check.txt
+          Get-Content convert-check.txt
+          $want = (Resolve-Path "$name/ffmpeg/bin/ffmpeg.exe").Path
+          if (-not (Select-String -Path convert-check.txt -SimpleMatch "ffmpeg: $want" -Quiet)) { throw "the packaged exe does not use the bundled FFmpeg" }
           # The dll must be the committed one, not something else on the runner.
           if ((Get-FileHash "$name/libmpv-2.dll").Hash -ne (Get-FileHash mpv-dev/libmpv-2.dll).Hash) {
             throw "libmpv-2.dll is not mpv-dev/libmpv-2.dll"
           }
           # 7-Zip's maximum Deflate is smaller than Compress-Archive and still a plain zip.
           7z a -tzip -mx=9 -mfb=258 "dist/$name.zip" $name | Out-Null
+          Get-ChildItem dist | Format-Table Name, Length
+          "name=$name" >> $env:GITHUB_OUTPUT
+      # The installer packs exactly the zip's folder.
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $name = "${{ steps.package.outputs.name }}"
+          # Inno Setup wants a dotted numeric version: Cargo.toml's, not the tag or a build name.
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version *= *"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $stage = (Resolve-Path $name).Path
+          $out = (Resolve-Path dist).Path
+          & $iscc /Q "/DAppVersion=$ver" "/DSourceDir=$stage" "/DOutputDir=$out" "/DOutputName=$name-setup" packaging/windows/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          if (-not (Test-Path "dist/$name-setup.exe")) { throw "missing installer" }
           Get-ChildItem dist | Format-Table Name, Length
       - uses: actions/upload-artifact@v7
         with:
@@ -246,6 +276,13 @@ jobs:
                 --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
                 repo cedarapple.flatpak io.github.skonester.CedarApple master
             '
+      # The container builds as root, so .flatpak-builder is root's (some of it
+      # 0600/0700). actions/cache saves it as the runner user when the job ends,
+      # and its tar then fails with exit code 2 on what it cannot read, and the
+      # cache is never saved. Hand it back first.
+      - name: Give the build cache to the runner user
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" .flatpak-builder || true
       - name: Name the bundle
         run: mkdir -p dist && mv cedarapple.flatpak "dist/cedarapple-${VER}-x86_64.flatpak"
       - uses: actions/upload-artifact@v7
@@ -277,7 +314,8 @@ jobs:
             echo "### Downloads"
             echo "| Platform | File |"
             echo "|---|---|"
-            echo "| Windows x64 | \`cedarapple-${TAG}-windows-x86_64.zip\`: unzip and run \`cedarapple.exe\` (libmpv-2.dll included). |"
+            echo "| Windows x64 installer | \`cedarapple-${TAG}-windows-x86_64-setup.exe\`: installs CedarApple, adds it to the Start menu and to \"Open with\" for media files. |"
+            echo "| Windows x64 portable | \`cedarapple-${TAG}-windows-x86_64.zip\`: unzip and run \`cedarapple.exe\` (libmpv-2.dll included). |"
             echo "| Linux (any distro) | \`CedarApple-${TAG}-x86_64.AppImage\`: \`chmod +x\` and run. libmpv is bundled. |"
             echo "| Linux tarball | \`cedarapple-${TAG}-linux-x86_64.tar.gz\`: needs libmpv installed (\`libmpv2\` / \`mpv\`). Keep \`mpv/\` beside the binary. |"
             if ls dist/*.flatpak >/dev/null 2>&1; then

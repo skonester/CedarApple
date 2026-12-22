@@ -1,0 +1,204 @@
+// The converter (src/convert.rs): a video re-encoded on the GPU by FFmpeg.
+// After RefractPlayer's converter sheet (MIT, Copyright (c) 2026 The
+// RefractPlayer contributors), rebuilt from CedarApple's own dialog parts.
+
+import { Theme } from "./theme.slint";
+import { DialogFrame, DialogButton } from "./dialogs.slint";
+import { Dropdown, Segmented } from "./widgets.slint";
+import { Spinner } from "std-widgets.slint";
+
+export global ConvertState {
+    in-out property <bool> open;
+    // "checking", "no-ffmpeg", "downloading", "no-gpu" or "ready".
+    in-out property <string> stage: "checking";
+    in-out property <bool> can-download;
+    // Every GPU that encoded the test clip, and the one in use.
+    in-out property <[string]> gpus;
+    in-out property <string> gpu;
+    in-out property <[string]> formats;
+    in-out property <string> format;
+    in-out property <string> quality: "Balanced";
+    in-out property <string> source;
+    in-out property <string> output;
+    in-out property <bool> running;
+    in-out property <float> progress;
+    in-out property <string> detail;
+    // The finished file's full path.
+    in-out property <string> done;
+    in-out property <string> error;
+    callback opened();
+    callback closed();
+    callback download();
+    callback gpu-picked(string);
+    callback format-picked(string);
+    callback quality-picked(string);
+    callback pick-source();
+    callback start();
+    callback cancel();
+    callback reveal(string);
+}
+
+component Bar inherits Rectangle {
+    in property <float> value;
+    height: 6px;
+    border-radius: 3px;
+    background: #ffffff17;
+    Rectangle {
+        x: 0;
+        width: parent.width * Math.clamp(root.value, 0, 1);
+        border-radius: 3px;
+        background: Theme.accent-strong;
+        animate width { duration: 200ms; }
+    }
+}
+
+component Label inherits Text {
+    color: Theme.text-dim;
+    font-size: 12.5px;
+    width: 72px;
+    vertical-alignment: center;
+}
+
+export component ConvertDialog inherits Rectangle {
+    public function focus-keys() { keys.focus(); }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                ConvertState.closed();
+                return accept;
+            }
+            return reject;
+        }
+        DialogFrame {
+            title: "Convert on the GPU";
+            panel-width: 560px;
+            body-height: 330px;
+            close => { ConvertState.closed(); }
+
+            VerticalLayout {
+                spacing: 14px;
+                alignment: start;
+
+                if ConvertState.stage == "checking" : HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Spinner { indeterminate: true; width: 20px; height: 20px; }
+                    Text { text: "Looking for FFmpeg and testing your GPUs…"; color: Theme.text-dim; font-size: 13px; vertical-alignment: center; }
+                }
+
+                if ConvertState.stage == "no-ffmpeg" : VerticalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: ConvertState.can-download
+                            ? "Converting needs FFmpeg. CedarApple can download a GPL build from FFmpeg-Builds on GitHub (about 93 MB), check its SHA-256 and keep it in its own cache folder."
+                            : "Converting needs FFmpeg. Install it with your package manager (for example ffmpeg from your distribution) and open this again.";
+                        color: Theme.text-soft;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if ConvertState.can-download : HorizontalLayout {
+                        alignment: start;
+                        DialogButton { text: "Download FFmpeg"; primary: true; clicked => { ConvertState.download(); } }
+                    }
+                }
+
+                if ConvertState.stage == "downloading" : VerticalLayout {
+                    spacing: 8px;
+                    Text { text: "Downloading FFmpeg…"; color: Theme.text-soft; font-size: 13px; }
+                    Bar { value: ConvertState.progress; }
+                    Text { text: ConvertState.detail; color: Theme.muted; font-size: 11.5px; }
+                }
+
+                if ConvertState.stage == "no-gpu" : Text {
+                    text: "None of your GPUs could encode with this FFmpeg (AMD AMF, NVIDIA NVENC, Intel Quick Sync and VA-API were tried). CedarApple only converts on the GPU, so check that your graphics driver is up to date.";
+                    color: Theme.error;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+
+                if ConvertState.stage == "ready" : VerticalLayout {
+                    spacing: 14px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Label { text: "Video"; }
+                        Text {
+                            text: ConvertState.source == "" ? "No file chosen" : ConvertState.source;
+                            color: ConvertState.source == "" ? Theme.muted : Theme.text;
+                            font-size: 13px;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        DialogButton { text: "Choose…"; enabled: !ConvertState.running; clicked => { ConvertState.pick-source(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Label { text: "GPU"; }
+                        Dropdown {
+                            width: 200px;
+                            options: ConvertState.gpus;
+                            value: ConvertState.gpu;
+                            picked(s) => { if (!ConvertState.running) { ConvertState.gpu-picked(s); } }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Label { text: "Format"; }
+                        Segmented {
+                            options: ConvertState.formats;
+                            value: ConvertState.format;
+                            picked(s) => { if (!ConvertState.running) { ConvertState.format-picked(s); } }
+                        }
+                        Text { text: "MP4"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Label { text: "Quality"; }
+                        Segmented {
+                            options: ["Best", "Balanced", "Small"];
+                            value: ConvertState.quality;
+                            picked(s) => { if (!ConvertState.running) { ConvertState.quality-picked(s); } }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    if ConvertState.output != "" : HorizontalLayout {
+                        spacing: 10px;
+                        Label { text: "Saves as"; }
+                        Text { text: ConvertState.output; color: Theme.text-dim; font-size: 12.5px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    if ConvertState.running || ConvertState.done != "" : VerticalLayout {
+                        spacing: 6px;
+                        Bar { value: ConvertState.progress; }
+                        Text { text: ConvertState.detail; color: Theme.muted; font-size: 11.5px; }
+                    }
+                }
+
+                if ConvertState.error != "" : Text {
+                    text: ConvertState.error;
+                    color: Theme.error;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                if ConvertState.stage == "ready" : HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    if ConvertState.done != "" && !ConvertState.running : DialogButton {
+                        text: "Show in folder";
+                        clicked => { ConvertState.reveal(ConvertState.done); }
+                    }
+                    if ConvertState.running : DialogButton { text: "Cancel"; clicked => { ConvertState.cancel(); } }
+                    if !ConvertState.running : DialogButton {
+                        text: "Convert";
+                        primary: true;
+                        enabled: ConvertState.source != "" && ConvertState.format != "";
+                        clicked => { ConvertState.start(); }
+                    }
+                }
+            }
+        }
+    }
+}

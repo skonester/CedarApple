@@ -1,13 +1,14 @@
 # Packaging
 
 What `.github/workflows/release.yml` builds, and how to build each file by hand.
-Pushing a tag `vX.Y.Z` builds all four and publishes them as one GitHub release
+Pushing a tag `vX.Y.Z` builds all five and publishes them as one GitHub release
 with a `SHA256SUMS`; "Run workflow" builds them as run artifacts only, or
 releases them too when given a tag.
 
 | File | What it is |
 | --- | --- |
-| `cedarapple-<tag>-windows-x86_64.zip` | Portable: `cedarapple.exe`, the committed `mpv-dev/libmpv-2.dll`, `mpv/` (spincard), licences |
+| `cedarapple-<tag>-windows-x86_64-setup.exe` | Installer (Inno Setup, `packaging/windows/installer.iss`): the zip's files, Start menu, "Open with" for media files and `.torrent` |
+| `cedarapple-<tag>-windows-x86_64.zip` | Portable: `cedarapple.exe`, the committed `mpv-dev/libmpv-2.dll`, `mpv/` (spincard), `ffmpeg/bin/` (the GPU converter's FFmpeg, from `packaging/windows/fetch-ffmpeg.ps1`), licences |
 | `cedarapple-<tag>-linux-x86_64.tar.gz` | The binary and `mpv/` beside it; needs libmpv installed (`libmpv2` / `mpv`) |
 | `CedarApple-<tag>-x86_64.AppImage` | Any distro: a slim libmpv and its libraries bundled |
 | `cedarapple-<tag>-x86_64.flatpak` | Flatpak bundle on `org.freedesktop.Platform` 25.08 |

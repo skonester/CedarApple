@@ -1111,6 +1111,22 @@ pub fn play_youtube(url: &str, id: &str, title: &str, user_agent: &str, append: 
     }
 }
 
+/// What the program was started with: files from Explorer's "Open with" or
+/// a file association (`cedarapple.exe "%1"`), a magnet, or a URL. Opened the
+/// way the Open file button opens a pick: a torrent on its own, else a queue.
+pub fn open_args(args: Vec<String>) {
+    let args: Vec<String> = args.into_iter().filter(|a| !a.trim().is_empty() && !a.starts_with("--")).collect();
+    if args.is_empty() {
+        return;
+    }
+    if let Some(t) = args.iter().find(|a| is_torrent_source(a)) {
+        open_torrent(t.clone(), None, None);
+        return;
+    }
+    let items: Vec<QueueItem> = args.iter().map(|p| local_item(p)).collect();
+    ctx().load_queue(items, 0);
+}
+
 fn local_item(path: &str) -> QueueItem {
     QueueItem {
         url: path.to_string(),

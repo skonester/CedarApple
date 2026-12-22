@@ -6,6 +6,7 @@ mod api;
 mod app;
 mod app_state;
 mod backend;
+mod convert;
 mod discord;
 mod extensions;
 mod free_music;
@@ -59,6 +60,11 @@ unsafe extern "C" fn on_render_update(_: *mut c_void) {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().any(|a| a == "--convert-check") {
+        print!("{}", convert::self_check());
+        return Ok(());
+    }
+
     eprintln!("[CedarApple] Starting up native media client...");
 
     unsafe {
@@ -279,8 +285,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     library::install(&ui, state.clone());
     lumtub::install(&ui);
     slices::install(&ui, mpv.clone());
+    convert::install(&ui);
     // The Free Music browser (src/free_music), which plays through playback.
     let music_timer = free_music::install(&ui);
+
+    // Files from Explorer (a file association, "Open with") or a command
+    // line. They wait for mpv's render context (made at the window's first
+    // frame, above): a file loaded before it plays with no video, as libmpv
+    // finds no video output and turns the track off. Opened anyway after 5 s,
+    // should the context never come.
+    let mut pending_args = Some(std::env::args().skip(1).collect::<Vec<String>>()).filter(|a| !a.is_empty());
+    let started = std::time::Instant::now();
 
     // A frame from mpv's update callback is painted at once.
     {
@@ -308,6 +323,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::time::Duration::from_millis(16),
         move || {
             let Some(ui) = ui_render.upgrade() else { return };
+            if pending_args.is_some()
+                && (mpv_r.borrow().is_some() || started.elapsed() > std::time::Duration::from_secs(5))
+            {
+                playback::open_args(pending_args.take().unwrap());
+            }
             playback::tick(&ui);
             slices::tick(&ui);
             if let Some(rctx) = mpv_r.borrow().as_ref()
@@ -358,6 +378,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     library::shutdown();
     lumtub::shutdown();
     slices::shutdown();
+    convert::shutdown();
     drop(timers);
     drop(music_timer);
 
