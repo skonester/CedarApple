@@ -54,23 +54,43 @@ fn link_mpv_windows() {
         return;
     }
 
-    // OUT_DIR looks like target/<profile>/build/<pkg>-<hash>/out; the build
-    // output (and where a Windows loader will look next to the exe) is
-    // three levels up from there.
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let Some(target_dir) = out_dir.ancestors().nth(3) else {
-        return;
-    };
 
-    let dll_dst = target_dir.join(dll_name);
-    let needs_copy = match (std::fs::metadata(&dll_src), std::fs::metadata(&dll_dst)) {
+    // `cargo test` and `cargo run` start the binary with the build scripts'
+    // link-search paths on PATH, but only those inside the target directory,
+    // so mpv-dev/ does not count. OUT_DIR does: a copy there is what lets the
+    // test binary load, wherever Cargo put it.
+    copy_if_changed(&dll_src, &out_dir.join(dll_name));
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+
+    // And beside the exe, for running it directly and for packaging.
+    if let Some(target_dir) = profile_dir(&out_dir) {
+        copy_if_changed(&dll_src, &target_dir.join(dll_name));
+    }
+}
+
+#[cfg(windows)]
+fn copy_if_changed(src: &std::path::Path, dst: &std::path::Path) {
+    let needs_copy = match (std::fs::metadata(src), std::fs::metadata(dst)) {
         (Ok(src_meta), Ok(dst_meta)) => src_meta.len() != dst_meta.len(),
         _ => true,
     };
-
     if needs_copy {
-        let _ = std::fs::copy(&dll_src, &dll_dst);
+        let _ = std::fs::copy(src, dst);
     }
+}
+
+/// The folder the exe is built into (target/<profile>), from OUT_DIR. Cargo up
+/// to 1.99 lays OUT_DIR out as target/<profile>/build/<pkg>-<hash>/out; from
+/// 1.100 it is target/<profile>/build/<pkg>/<hash>/out. In both the profile
+/// folder is the parent of the nearest `build` folder, so look for that rather
+/// than count levels (counting three broke on the new layout).
+fn profile_dir(out_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    out_dir
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|n| n == "build"))
+        .and_then(|b| b.parent())
+        .map(std::path::Path::to_path_buf)
 }
 
 /// Mirrors `assets/mpv/` (the bundled mpv config dir: `scripts/spincard` and
@@ -88,9 +108,9 @@ fn copy_mpv_assets() {
     }
     println!("cargo:rerun-if-changed={}", src.display());
 
-    // Same three-levels-up dance as the dll copy below.
+    // Beside the exe, found as for the dll (profile_dir).
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let Some(target_dir) = out_dir.ancestors().nth(3) else {
+    let Some(target_dir) = profile_dir(&out_dir) else {
         return;
     };
 
